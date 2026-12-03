@@ -44,3 +44,8 @@ export const FEED_TIMEOUT_MS = 30_000;
 export const ACCESS_TOKEN_TTL_S = 60 * 60;
 /** Refresh token lifetime (90 days). */
 export const REFRESH_TOKEN_TTL_S = 90 * 24 * 60 * 60;
+
+/** Highest version a kind may have: `kind@1` to `kind@9999`. */
+export const MAX_KIND_VERSION = 9999;
+/** Longest `kind@n` reference. Longer is refused unread. */
+export const MAX_KIND_REF_LENGTH = 140;
