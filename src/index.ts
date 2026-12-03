@@ -14,3 +14,4 @@ export * from "./address.js";
 export * from "./origin.js";
 export * from "./body.js";
 export * from "./kinds.js";
+export * from "./mapping.js";

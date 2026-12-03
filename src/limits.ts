@@ -49,3 +49,12 @@ export const REFRESH_TOKEN_TTL_S = 90 * 24 * 60 * 60;
 export const MAX_KIND_VERSION = 9999;
 /** Longest `kind@n` reference. Longer is refused unread. */
 export const MAX_KIND_REF_LENGTH = 140;
+
+/** Most ops in one mapping. */
+export const MAX_MAPPING_OPS = 50;
+/** Most segments in one mapping path (`a.b.c` has three). */
+export const MAX_PATH_DEPTH = 8;
+/** Most entries in one `map_values` table. */
+export const MAX_MAP_TABLE_ENTRIES = 200;
+/** Largest `default` value, in bytes of its JSON (UTF-8). */
+export const MAX_DEFAULT_VALUE_BYTES = 1024;
