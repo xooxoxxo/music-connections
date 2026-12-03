@@ -60,3 +60,8 @@ export const MAX_MAP_TABLE_ENTRIES = 200;
 export const MAX_DEFAULT_VALUE_BYTES = 1024;
 /** Most mappings in one chain from a provided kind version to a wanted one. */
 export const MAX_MAPPING_CHAIN = 8;
+
+/** Cap on a catalogue bundle (`releases/<serial>.json`) body. */
+export const MAX_CATALOGUE_BYTES = 1_000_000;
+/** Most mappings in one catalogue bundle. */
+export const MAX_CATALOGUE_MAPPINGS = 500;

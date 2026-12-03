@@ -16,3 +16,5 @@ export * from "./body.js";
 export * from "./kinds.js";
 export * from "./mapping.js";
 export * from "./chain.js";
+export * from "./digest.js";
+export * from "./catalogue.js";

@@ -196,6 +196,23 @@ offerableKinds(["listens@2"], ["listens@1", "ratings@1"], [v2to1]);
 // [{ want: "listens@1", from: "listens@2", chain: [v2to1] }]  (ratings@1 is not offered)
 ```
 
+### The catalogue
+
+The catalogue lists the standard kinds, the JSON Schema of each version, and the standard mappings between versions. It lives in this repository under `catalogue/`:
+
+- `kinds/<kind>/<n>.schema.json`: the JSON Schema of `kind@n`. The six v1 schemas are generated from the zod schemas (`capabilityJsonSchema`).
+- `mappings/*.json`: one standard mapping per file (none yet).
+- `releases/<serial>.json`: a bundle `{ "format": "mc-catalogue/1", "serial", "kinds", "mappings" }`, where `kinds` is `{ "<kind>": { "versions": { "<n>": <schema> } } }`. A release never changes; a new one gets the next serial.
+- `index.json`: `{ "format", "serial", "bundle": "releases/<serial>.json", "sha256" }`, the newest release and the SHA-256 of its exact bytes.
+
+Reading it:
+
+- `parseCatalogue(raw)` returns `{ catalogue, dropped }`, or null when the bundle breaks a rule: the format (`CATALOGUE_FORMAT`), a positive integer serial, standard kind names only (app kinds live in app manifests), version keys 1 to 9999, object schemas, all six capabilities at version 1, at most 500 mappings (`MAX_CATALOGUE_MAPPINGS`), and no two kept mappings with the same `from` and `to`. One mapping that `parseMapping` refuses (an op from a newer catalogue, say) or that names a kind version the bundle does not define is dropped and counted in `dropped`; the rest of the catalogue still loads.
+- `baseCatalogue()` is the catalogue built into this package: serial 0, the six v1 kinds, no mappings.
+- `CatalogueIndexSchema` checks an index, and `sha256Hex(text)` digests a string's UTF-8 bytes (Web Crypto). `MAX_CATALOGUE_BYTES` (1 MB) caps a bundle body.
+
+Maintainers build a release with `pnpm catalogue <serial>`. It regenerates the v1 kind schemas, writes the bundle and the index, and refuses to change an existing release or to publish a mapping `parseCatalogue` would drop. A test checks that the committed files still match the code.
+
 ## 6. This package
 
 ```ts
@@ -210,7 +227,7 @@ import {
 - `encodeCursor` / `decodeCursor`: cursor codec over `(changed_at, id)`. `decodeCursor` throws `CursorError` on anything malformed, which a server should map to `400`.
 - `buildFeedPage(rows, limit, prev?, kind?)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`. Pass `kind` (a `kind@n` reference) to label the page.
 - `pageKind(page, capability)`: the `kind@n` a page carries; `<capability>@1` when it has no label, `null` when the label is invalid.
-- Kinds, mappings and chains (`kindRef`, `parseKindRef`, `parseMapping`, `applyMappings`, `acceptAppMappings`, `findChain`, `offerableKinds`): see section 5.
+- Kinds, mappings and chains (`kindRef`, `parseKindRef`, `parseMapping`, `applyMappings`, `acceptAppMappings`, `findChain`, `offerableKinds`) and the catalogue (`parseCatalogue`, `baseCatalogue`, `CatalogueIndexSchema`, `sha256Hex`): see section 5.
 - `pull(options, deps)`: consumer loop with paging, one token refresh on `401`, re-snapshot on `410`, `Retry-After` handling, per-item validation and a page cap (`truncated` is set when the cap is hit). `NeedsReapproval` is thrown when the token family is dead.
   - Converting: `want` is the kind version `apply` receives (default `<capability>@1`), `mappings` the mappings it may use (default none), and `dataSchema` the zod schema for `want`'s data (default `CAPABILITY_DATA[capability]`; required when `want` is not `<capability>@1`, otherwise `pull` throws `TypeError` before any request). For each page, `pull` reads the label with `pageKind`; an invalid label fails the page with `"invalid kind label"`. It then finds a chain from the label to `want`. With no chain it throws `NoMappingChain` (`from`, `to`, message `"no mapping to the wanted kind"`) before applying that page; earlier pages stay applied and checkpointed.
   - Each upsert's data is mapped first, then checked against `dataSchema`, and `apply` receives the schema's output, so unknown fields are dropped. An item the mapping refuses or the schema rejects is skipped (`skipped`); the pull goes on. A delete passes through with `data: null`. `converted` counts the applied upserts that went through a non-empty chain.
