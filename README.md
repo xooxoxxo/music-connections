@@ -63,6 +63,8 @@ Authorization: Bearer <token>
 - Feeds contain only the authenticated user's data.
 - The cursor is opaque to consumers. Omit `since` for a full snapshot. Page through by sending back `next` until `more` is `false`. If a page is empty, `next` echoes the cursor you sent.
 - `key` identifies the item within the capability. `op: "delete"` is a tombstone and has `data: null`.
+- Every page may carry `"kind": "<kind>@<version>"`, for example `"kind": "ratings@1"`. A page without it is version 1 of the requested capability. Consumers that predate labels ignore the field.
+- On `/mc/v1` a provider sends only version 1 of each kind (label `<cap>@1` or no label); higher versions travel only on `/mc/v2`.
 - A cursor is never too old by its age alone. A feed that has not changed for months still hands back an old cursor, and that cursor has missed nothing.
 - Providers keep tombstones for at least 90 days. After that a provider may purge them, under these rules:
   - Purge a tombstone only when no live (`upsert`) row of the same person and feed has a `changed_at` at or before it. Otherwise the cursor of a fresh full re-read would sit behind the purge point.
@@ -129,6 +131,7 @@ Validate every inbound item against its schema. URLs must be absolute http(s) UR
 
 - Within `/mc/v1`, changes are additive only: new optional fields and new capabilities. Consumers ignore and drop what they do not know.
 - A breaking change ships as `/mc/v2` together with a new `protocol` value in the manifest.
+- Numbered kind versions live inside `/mc/v1` through the page label and the catalogue.
 - A service may re-read a peer's manifest periodically. Newly advertised capabilities should never be granted silently; they need a fresh approval.
 
 ## 5. This package
@@ -136,14 +139,15 @@ Validate every inbound item against its schema. URLs must be absolute http(s) UR
 ```ts
 import {
   CAPABILITIES, ManifestSchema, FeedPageSchema, CAPABILITY_DATA, capabilityJsonSchema,
-  encodeCursor, decodeCursor, CursorError, buildFeedPage, pull, NeedsReapproval, runConformance,
+  encodeCursor, decodeCursor, CursorError, buildFeedPage, pageKind, pull, NeedsReapproval, runConformance,
 } from "music-connections";
 ```
 
 - `ManifestSchema`, `FeedPageSchema(dataSchema)`, `CAPABILITY_DATA[capability]`: zod (v4 API) schemas.
 - `capabilityJsonSchema(capability)`: JSON Schema for `/mc/v1/schema/<capability>.json`.
 - `encodeCursor` / `decodeCursor`: cursor codec over `(changed_at, id)`. `decodeCursor` throws `CursorError` on anything malformed, which a server should map to `400`.
-- `buildFeedPage(rows, limit)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`.
+- `buildFeedPage(rows, limit, prev?, kind?)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`. Pass `kind` (a `kind@n` reference) to label the page.
+- `pageKind(page, capability)`: the `kind@n` a page carries; `<capability>@1` when it has no label, `null` when the label is invalid.
 - `pull(options, deps)`: consumer loop with paging, one token refresh on `401`, re-snapshot on `410`, `Retry-After` handling, per-item validation and a page cap (`truncated` is set when the cap is hit). `NeedsReapproval` is thrown when the token family is dead.
 
 ### Protocol rules
@@ -173,7 +177,7 @@ const res = await pinnedFetch(url, { headers: { accept: "application/json" } }, 
 
 ### Run the conformance suite
 
-`runConformance` checks a running server against the rules above: the manifest parses; each provided feed answers `401` without a token and a valid page with one; an invalid `since` cursor gets `400`; following `next` (500 items per page) advances and terminates; the page walk stops after 50 pages and reports a note rather than a failure if data is still advancing; and the schema endpoint returns HTTP 200 with a JSON Schema object.
+`runConformance` checks a running server against the rules above: the manifest parses; each provided feed answers `401` without a token and a valid page with one; an invalid `since` cursor gets `400`; a page labels itself `<capability>@1` or not at all; following `next` (500 items per page) advances and terminates; the page walk stops after 50 pages and reports a note rather than a failure if data is still advancing; and the schema endpoint returns HTTP 200 with a JSON Schema object.
 
 ```ts
 import { runConformance } from "music-connections";

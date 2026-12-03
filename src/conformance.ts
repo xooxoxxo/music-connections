@@ -1,5 +1,7 @@
 import { ManifestSchema, FeedPageSchema, CAPABILITY_DATA } from "./schemas.js";
 import type { Capability } from "./capabilities.js";
+import { pageKind } from "./feed.js";
+import { kindRef } from "./kinds.js";
 
 export async function runConformance(opts: { baseUrl: string; token: string; fetch?: typeof fetch }): Promise<{ ok: boolean; failures: string[]; notes: string[] }> {
   const f = opts.fetch ?? fetch;
@@ -32,7 +34,15 @@ export async function runConformance(opts: { baseUrl: string; token: string; fet
       if (++pages > MAX_PAGES) { notes.push(`${cap}: stopped after ${MAX_PAGES} pages with more data still advancing`); break; }
       const u = url(path); u.searchParams.set("limit", "500"); if (since) u.searchParams.set("since", since);
       const res = await get(u, opts.token);
-      const body = envelope.safeParse(await res.json().catch(() => null));
+      const raw: unknown = await res.json().catch(() => null);
+      // On /mc/v1 a page carries no label or exactly `<cap>@1`. Read the label
+      // from the raw body so a non-string label is reported as a label problem.
+      if (res.ok && raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+        const label = pageKind(raw, cap);
+        if (label === null) { failures.push(`${cap}: invalid kind label`); break; }
+        if (label !== kindRef(cap, 1)) { failures.push(`${cap}: label other than ${cap}@1 on /mc/v1`); break; }
+      }
+      const body = envelope.safeParse(raw);
       if (!res.ok || !body.success) { failures.push(`${cap}: invalid page (HTTP ${res.status})`); break; }
       if (!body.data.more) break;
       if (body.data.next === since) { failures.push(`${cap}: next cursor did not advance`); break; }

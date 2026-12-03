@@ -74,3 +74,38 @@ describe("runConformance negatives", () => {
       expect(r.failures.join("\n")).toMatch(/schema/);
     });
 });
+
+function labelled(kind: unknown): typeof fetch {
+  const good = fakeServer({ enforceAuth: true });
+  return (async (input: string | URL, init?: RequestInit) => {
+    const res = await good(input, init);
+    if (new URL(String(input)).pathname !== "/mc/v1/ratings" || res.status !== 200) return res;
+    return jr(200, { ...((await res.json()) as object), kind });
+  }) as typeof fetch;
+}
+
+describe("runConformance kind labels", () => {
+  it("passes pages labelled ratings@1", async () => {
+    const r = await runConformance({ baseUrl: "http://fake", token: "good", fetch: labelled("ratings@1") });
+    expect(r.failures).toEqual([]);
+    expect(r.ok).toBe(true);
+  });
+  it.each(["ratings@2", "myapp.plays@1"])("fails a page labelled %s on /mc/v1, even when its data does not fit v1", async (kind) => {
+    const good = labelled(kind);
+    const v2 = (async (input: string | URL, init?: RequestInit) => {
+      const res = await good(input, init);
+      if (new URL(String(input)).pathname !== "/mc/v1/ratings" || res.status !== 200) return res;
+      const page = (await res.json()) as { items: object[] };
+      return jr(200, { ...page, items: page.items.map((i) => ({ ...i, data: { stars: 4 } })) });
+    }) as typeof fetch;
+    const r = await runConformance({ baseUrl: "http://fake", token: "good", fetch: v2 });
+    expect(r.ok).toBe(false);
+    expect(r.failures).toEqual(["ratings: label other than ratings@1 on /mc/v1"]);
+    expect(r.notes).toEqual([]);
+  });
+  it.each([["x", "x"], ["a number", 7], ["an overlong string", "ratings@1".padEnd(200, "1")]])("fails a page with kind %s as an invalid kind label", async (_n, kind) => {
+    const r = await runConformance({ baseUrl: "http://fake", token: "good", fetch: labelled(kind) });
+    expect(r.ok).toBe(false);
+    expect(r.failures).toEqual(["ratings: invalid kind label"]);
+  });
+});
