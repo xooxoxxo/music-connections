@@ -211,6 +211,31 @@ Reading it:
 - `baseCatalogue()` is the catalogue built into this package: serial 0, the six v1 kinds, no mappings.
 - `CatalogueIndexSchema` checks an index, and `sha256Hex(text)` digests a string's UTF-8 bytes (Web Crypto). `MAX_CATALOGUE_BYTES` (1 MB) caps a bundle body.
 
+Loading it at run time:
+
+- `loadCatalogue({ fetch, store, indexUrl? })` fetches the index from one fixed URL, `CATALOGUE_INDEX_URL` (`https://raw.githubusercontent.com/xooxoxxo/music-connections/main/catalogue/index.json`), then the bundle it names, resolved next to the index. Both requests refuse redirects, time out after 10 s (`REMOTE_TIMEOUT_MS`) and accept only `200`. The index is capped at 64 KB (`MAX_MANIFEST_BYTES`) and the bundle at `MAX_CATALOGUE_BYTES`. The bundle's bytes must match the index's `sha256`, and its serial must equal the index's.
+- A serial never goes backwards. If the index is older than the cached bundle, the cache stays (`"catalogue older than cache"`). If it is the same serial, the cache stays and the bundle is not fetched.
+- On success the bundle text is saved to `store` and the result is `{ catalogue, source: "fetched" }`. On any failure the result is the last good bundle from `store` (`source: "cache"`), else `baseCatalogue()` (`source: "base"`), with a fixed `reason`: `"catalogue unreachable"`, `"catalogue index invalid"`, `"catalogue too large"`, `"catalogue digest mismatch"`, `"catalogue invalid"` or `"catalogue older than cache"`. It never throws, so a receiver with no network still works on version 1 of every kind.
+- `store` is `{ load(): Promise<string | null>; save(text): Promise<void> }`. `memoryCatalogueStore()` keeps it in memory; keep it in a file or a database row to survive restarts. When to refresh is yours: once a day is plenty.
+- The digest proves the bundle is the one the index names and that it arrived whole; it does not prove who wrote it. The safety against a hostile catalogue is that mappings are data, built only from the fixed list of operations above.
+
+```ts
+import { loadCatalogue, memoryCatalogueStore, pull, userAgentFor } from "music-connections";
+import { pinnedFetch } from "music-connections/node";
+
+const loaded = await loadCatalogue({
+  // In Node, pass a fetch built on pinnedFetch so the address rules apply here too.
+  fetch: (u, init) => pinnedFetch(String(u), init ?? {}, {
+    trustedPublicHosts: ["raw.githubusercontent.com"],
+    userAgent: userAgentFor("myapp", "1.0.0"),
+  }),
+  store: memoryCatalogueStore(),
+});
+if (loaded.reason) console.warn(loaded.reason); // fixed string, safe to log
+
+await pull({ url, capability: "listens", cursor, apply, mappings: loaded.catalogue.mappings }, deps);
+```
+
 Maintainers build a release with `pnpm catalogue <serial>`. It regenerates the v1 kind schemas, writes the bundle and the index, and refuses to change an existing release or to publish a mapping `parseCatalogue` would drop. A test checks that the committed files still match the code.
 
 ## 6. This package
@@ -227,7 +252,7 @@ import {
 - `encodeCursor` / `decodeCursor`: cursor codec over `(changed_at, id)`. `decodeCursor` throws `CursorError` on anything malformed, which a server should map to `400`.
 - `buildFeedPage(rows, limit, prev?, kind?)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`. Pass `kind` (a `kind@n` reference) to label the page.
 - `pageKind(page, capability)`: the `kind@n` a page carries; `<capability>@1` when it has no label, `null` when the label is invalid.
-- Kinds, mappings and chains (`kindRef`, `parseKindRef`, `parseMapping`, `applyMappings`, `acceptAppMappings`, `findChain`, `offerableKinds`) and the catalogue (`parseCatalogue`, `baseCatalogue`, `CatalogueIndexSchema`, `sha256Hex`): see section 5.
+- Kinds, mappings and chains (`kindRef`, `parseKindRef`, `parseMapping`, `applyMappings`, `acceptAppMappings`, `findChain`, `offerableKinds`) and the catalogue (`parseCatalogue`, `baseCatalogue`, `CatalogueIndexSchema`, `sha256Hex`, `loadCatalogue`, `memoryCatalogueStore`, `CATALOGUE_INDEX_URL`): see section 5.
 - `pull(options, deps)`: consumer loop with paging, one token refresh on `401`, re-snapshot on `410`, `Retry-After` handling, per-item validation and a page cap (`truncated` is set when the cap is hit). `NeedsReapproval` is thrown when the token family is dead.
   - Converting: `want` is the kind version `apply` receives (default `<capability>@1`), `mappings` the mappings it may use (default none), and `dataSchema` the zod schema for `want`'s data (default `CAPABILITY_DATA[capability]`; required when `want` is not `<capability>@1`, otherwise `pull` throws `TypeError` before any request). For each page, `pull` reads the label with `pageKind`; an invalid label fails the page with `"invalid kind label"`. It then finds a chain from the label to `want`. With no chain it throws `NoMappingChain` (`from`, `to`, message `"no mapping to the wanted kind"`) before applying that page; earlier pages stay applied and checkpointed.
   - Each upsert's data is mapped first, then checked against `dataSchema`, and `apply` receives the schema's output, so unknown fields are dropped. An item the mapping refuses or the schema rejects is skipped (`skipped`); the pull goes on. A delete passes through with `data: null`. `converted` counts the applied upserts that went through a non-empty chain.

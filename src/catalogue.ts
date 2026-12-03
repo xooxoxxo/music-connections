@@ -2,8 +2,11 @@ import { z } from "zod/v4";
 import { CAPABILITIES } from "./capabilities.js";
 import { capabilityJsonSchema } from "./json-schema.js";
 import { isAppKind, isKindName, parseKindRef } from "./kinds.js";
-import { MAX_CATALOGUE_MAPPINGS } from "./limits.js";
+import { MAX_CATALOGUE_BYTES, MAX_CATALOGUE_MAPPINGS, MAX_MANIFEST_BYTES, REMOTE_TIMEOUT_MS } from "./limits.js";
 import { parseMapping, type Mapping } from "./mapping.js";
+import { readCapped } from "./body.js";
+import { sha256Hex } from "./digest.js";
+import { LinkError } from "./errors.js";
 
 /**
  * The catalogue: the standard kinds, each version's JSON Schema, and the
@@ -112,3 +115,107 @@ export const parseCatalogue = (raw: unknown): { catalogue: Catalogue; dropped: n
   }
   return { catalogue: { format: CATALOGUE_FORMAT, serial, kinds, mappings }, dropped };
 };
+
+/** Where the catalogue index is published: this repository's `catalogue/index.json` on GitHub. */
+export const CATALOGUE_INDEX_URL = "https://raw.githubusercontent.com/xooxoxxo/music-connections/main/catalogue/index.json";
+
+/** Where `loadCatalogue` keeps the last good bundle text. */
+export type CatalogueStore = { load(): Promise<string | null>; save(text: string): Promise<void> };
+
+/** A store that lives as long as the process. */
+export const memoryCatalogueStore = (): CatalogueStore => {
+  let text: string | null = null;
+  return {
+    load: async () => text,
+    save: async (t) => { text = t; },
+  };
+};
+
+/** Why a fetch did not give a new catalogue. Fixed strings, safe to log. */
+export type CatalogueFailure =
+  | "catalogue unreachable"
+  | "catalogue index invalid"
+  | "catalogue too large"
+  | "catalogue digest mismatch"
+  | "catalogue invalid"
+  | "catalogue older than cache";
+
+export type CatalogueLoad = { catalogue: Catalogue; source: "fetched" | "cache" | "base"; reason?: CatalogueFailure };
+
+class CatalogueFetchError extends Error {
+  constructor(readonly reason: CatalogueFailure) { super(reason); }
+}
+
+/** GET `url` as text: no redirects, a timeout, status 200 only, at most `max` bytes. */
+const getText = async (fetchFn: typeof fetch, url: string, max: number, tooLarge: CatalogueFailure): Promise<string> => {
+  let res: Response;
+  try {
+    res = await fetchFn(url, { redirect: "error", signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS), headers: { accept: "application/json" } });
+  } catch {
+    throw new CatalogueFetchError("catalogue unreachable");
+  }
+  if (res.status !== 200) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new CatalogueFetchError("catalogue unreachable");
+  }
+  try {
+    return await readCapped(res, max);
+  } catch (err) {
+    throw new CatalogueFetchError(err instanceof LinkError && err.message === "response too large" ? tooLarge : "catalogue unreachable");
+  }
+};
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+const readCache = async (store: CatalogueStore): Promise<Catalogue | null> => {
+  try {
+    const text = await store.load();
+    return text === null ? null : (parseCatalogue(parseJson(text))?.catalogue ?? null);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Fetch the newest catalogue: the index at `indexUrl` (default
+ * CATALOGUE_INDEX_URL), then the bundle it names, which must match the
+ * index's SHA-256 and serial. A serial never goes backwards: an index older
+ * than the cached bundle keeps the cache, and one equal to it keeps the cache
+ * without fetching the bundle. On any failure it returns the last good bundle
+ * from `store`, else `baseCatalogue()`, with the reason. It never throws.
+ *
+ * The digest proves the bundle is the one the index names and that it
+ * arrived whole; it does not prove who wrote it.
+ */
+export async function loadCatalogue(opts: { fetch: typeof fetch; store: CatalogueStore; indexUrl?: string }): Promise<CatalogueLoad> {
+  const cache = await readCache(opts.store);
+  const fallback = (reason: CatalogueFailure): CatalogueLoad =>
+    cache ? { catalogue: cache, source: "cache", reason } : { catalogue: baseCatalogue(), source: "base", reason };
+  try {
+    const indexUrl = opts.indexUrl ?? CATALOGUE_INDEX_URL;
+    const indexText = await getText(opts.fetch, indexUrl, MAX_MANIFEST_BYTES, "catalogue index invalid");
+    const index = CatalogueIndexSchema.safeParse(parseJson(indexText));
+    if (!index.success) return fallback("catalogue index invalid");
+    if (cache && index.data.serial < cache.serial) return fallback("catalogue older than cache");
+    if (cache && index.data.serial === cache.serial) return { catalogue: cache, source: "cache" };
+
+    const text = await getText(opts.fetch, new URL(index.data.bundle, indexUrl).href, MAX_CATALOGUE_BYTES, "catalogue too large");
+    if ((await sha256Hex(text)) !== index.data.sha256) return fallback("catalogue digest mismatch");
+    const parsed = parseCatalogue(parseJson(text));
+    if (!parsed || parsed.catalogue.serial !== index.data.serial) return fallback("catalogue invalid");
+    try {
+      await opts.store.save(text);
+    } catch {
+      // The bundle is good; a store that cannot save only loses the cache.
+    }
+    return { catalogue: parsed.catalogue, source: "fetched" };
+  } catch (err) {
+    return fallback(err instanceof CatalogueFetchError ? err.reason : "catalogue unreachable");
+  }
+}
