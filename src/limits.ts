@@ -44,3 +44,24 @@ export const FEED_TIMEOUT_MS = 30_000;
 export const ACCESS_TOKEN_TTL_S = 60 * 60;
 /** Refresh token lifetime (90 days). */
 export const REFRESH_TOKEN_TTL_S = 90 * 24 * 60 * 60;
+
+/** Highest version a kind may have: `kind@1` to `kind@9999`. */
+export const MAX_KIND_VERSION = 9999;
+/** Longest `kind@n` reference. Longer is refused unread. */
+export const MAX_KIND_REF_LENGTH = 140;
+
+/** Most ops in one mapping. */
+export const MAX_MAPPING_OPS = 50;
+/** Most segments in one mapping path (`a.b.c` has three). */
+export const MAX_PATH_DEPTH = 8;
+/** Most entries in one `map_values` table. */
+export const MAX_MAP_TABLE_ENTRIES = 200;
+/** Largest `default` value, in bytes of its JSON (UTF-8). */
+export const MAX_DEFAULT_VALUE_BYTES = 1024;
+/** Most mappings in one chain from a provided kind version to a wanted one. */
+export const MAX_MAPPING_CHAIN = 8;
+
+/** Cap on a catalogue bundle (`releases/<serial>.json`) body. */
+export const MAX_CATALOGUE_BYTES = 1_000_000;
+/** Most mappings in one catalogue bundle. */
+export const MAX_CATALOGUE_MAPPINGS = 500;

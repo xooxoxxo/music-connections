@@ -1,6 +1,6 @@
 {
   "name": "music-connections",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Music Connections v1: link music apps by capability (critic scores, ratings, collection, listens, identity, wantlist suggestions).",
   "license": "MIT",
   "type": "module",
@@ -29,7 +29,8 @@
     "build": "tsc -b",
     "prepare": "tsc -b",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.test.json"
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
+    "catalogue": "tsc -b && node scripts/build-catalogue.mjs"
   },
   "dependencies": {
     "zod": "^3.25.0 || ^4.0.0"

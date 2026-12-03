@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { isCapability, type Capability } from "./capabilities.js";
-import { MAX_CURSOR_LENGTH, MAX_FEED_LIMIT, MAX_URL_LENGTH } from "./limits.js";
+import { MAX_CURSOR_LENGTH, MAX_FEED_LIMIT, MAX_KIND_REF_LENGTH, MAX_URL_LENGTH } from "./limits.js";
 
 export const isHttpUrlOrPath = (u: string): boolean => {
   if (/^\/(?!\/)/.test(u)) {
@@ -89,4 +89,6 @@ export const FeedPageSchema = <T extends z.ZodTypeAny>(data: T) => z.object({
   ])).max(MAX_FEED_LIMIT),
   next: z.string().max(MAX_CURSOR_LENGTH),
   more: z.boolean(),
+  /** `<kind>@<version>` label. Kept as any short string here; `pageKind` decides whether it is valid. */
+  kind: z.string().max(MAX_KIND_REF_LENGTH).optional(),
 });

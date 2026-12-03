@@ -63,6 +63,8 @@ Authorization: Bearer <token>
 - Feeds contain only the authenticated user's data.
 - The cursor is opaque to consumers. Omit `since` for a full snapshot. Page through by sending back `next` until `more` is `false`. If a page is empty, `next` echoes the cursor you sent.
 - `key` identifies the item within the capability. `op: "delete"` is a tombstone and has `data: null`.
+- Every page may carry `"kind": "<kind>@<version>"`, for example `"kind": "ratings@1"`. A page without it is version 1 of the requested capability. Consumers that predate labels ignore the field.
+- On `/mc/v1` a provider sends only version 1 of each kind (label `<cap>@1` or no label); higher versions travel only on `/mc/v2`.
 - A cursor is never too old by its age alone. A feed that has not changed for months still hands back an old cursor, and that cursor has missed nothing.
 - Providers keep tombstones for at least 90 days. After that a provider may purge them, under these rules:
   - Purge a tombstone only when no live (`upsert`) row of the same person and feed has a `changed_at` at or before it. Otherwise the cursor of a fresh full re-read would sit behind the purge point.
@@ -129,22 +131,138 @@ Validate every inbound item against its schema. URLs must be absolute http(s) UR
 
 - Within `/mc/v1`, changes are additive only: new optional fields and new capabilities. Consumers ignore and drop what they do not know.
 - A breaking change ships as `/mc/v2` together with a new `protocol` value in the manifest.
+- On `/mc/v1` every page is version 1 of its kind (label `<kind>@1` or no label). Higher kind versions need `/mc/v2`.
 - A service may re-read a peer's manifest periodically. Newly advertised capabilities should never be granted silently; they need a fresh approval.
 
-## 5. This package
+## 5. Kinds, versions and mappings
+
+### Kinds and versions
+
+A kind is a named data shape. Each capability is a standard kind with the same name (`listens`, `ratings`). An app may define its own kinds, named `<app-id>.<name>`, for example `myapp.wantlist`.
+
+- A name part is a lowercase letter followed by up to 63 lowercase letters, digits or `-`. An app id is one name part (`myapp`). A standard kind name is one name part. An app kind name is two name parts joined by exactly one dot.
+- A version is written `kind@n`, for example `listens@2` or `myapp.wantlist@1`. `n` is an integer from 1 to 9999 (`MAX_KIND_VERSION`) with no leading zero, so two references are the same exactly when their strings are equal. A reference longer than 140 characters (`MAX_KIND_REF_LENGTH`) is refused unread.
+- On `/mc/v1` every page is version 1 of its kind (label `<kind>@1` or no label). Higher versions need `/mc/v2`.
+
+```ts
+import { kindRef, parseKindRef, isKindRef, isKindName, isAppKind, kindOwner, isAppId } from "music-connections";
+
+kindRef("listens", 2);              // "listens@2"; throws TypeError on a bad name or version
+parseKindRef("myapp.wantlist@1");   // { kind: "myapp.wantlist", version: 1 }; null for anything else
+isKindRef("listens@02");            // false
+isAppKind("myapp.wantlist");        // true
+kindOwner("myapp.wantlist");        // "myapp"; null for a standard kind
+isAppId("myapp");                   // true
+```
+
+### Mappings
+
+A mapping turns data of one kind version into another: `{ "from": "listens@2", "to": "listens@1", "ops": [ ... ] }`. It is data only: 1 to 50 ops (`MAX_MAPPING_OPS`) from the six below (`MAPPING_OPS`), with no expressions, no scripts and no network. `from` and `to` must differ. Ops run in list order.
+
+| Op | Example | Effect |
+|---|---|---|
+| `rename` | `{ "op": "rename", "path": "plays", "to": "count" }` | Renames the key under the same parent. `to` is one name segment, never `*`. |
+| `move` | `{ "op": "move", "from": "when.day", "to": "date" }` | Moves the value to another path, creating plain-object parents. Neither path may use `*`. |
+| `drop` | `{ "op": "drop", "path": "source" }` | Deletes the key. |
+| `default` | `{ "op": "default", "path": "formats", "value": [] }` | Sets the value only when the key is absent. The value is JSON of at most 1024 bytes (`MAX_DEFAULT_VALUE_BYTES`). |
+| `map_values` | `{ "op": "map_values", "path": "formats.*.kind", "table": { "lp": "vinyl" }, "otherwise": "keep" }` | Replaces a string, number or boolean by its entry in the table (at most 200 scalar entries). `otherwise: "drop"` deletes an object field with no entry; array elements are kept. |
+| `convert_unit` | `{ "op": "convert_unit", "path": "rating", "from": "score-0-5", "to": "score-0-10" }` | Converts a number between two units of one group (4.5 becomes 9), rounded to 6 decimals. |
+
+Units (`UNITS`): the score group `score-0-1`, `score-0-5`, `score-0-10`, `score-0-100`, and the duration group `ms`, `s`, `min`, `h` (1500 `ms` becomes 1.5 `s`). A conversion never leaves its group.
+
+Path rules:
+
+- A path is 1 to 8 dot-separated segments (`MAX_PATH_DEPTH`). A segment is a field name (`[a-z_][a-z0-9_]{0,63}`, never `__proto__`, `constructor` or `prototype`) or `*`.
+- `*` appears at most once and fans out over the elements of an array only. It is the one repetition in a mapping, and the size of the data bounds it, not the mapping. `rename`, `drop` and `default` may not end with `*`; `map_values` and `convert_unit` may.
+- A field name reads only an own key of a plain object, never an inherited one. `map_values` looks up only the table's own keys.
+- A path that reaches nothing is a no-op, never an error.
+
+Reading and applying:
+
+- `parseMapping(raw)` returns the mapping, or null when it breaks any rule. `MappingSchema` is the zod schema behind it. A parsed mapping stores copies (the table, and the `default` value as its JSON round trip), so later changes to the raw input do not reach it.
+- `applyMappings(data, chain)` runs a chain over one item's data on a copy and never changes its input. It returns `{ ok: true, data }`, or `{ ok: false, reason }` with a fixed reason: `"not an object"`, `"item cannot be copied"` for data nested too deep to copy, or `"mapping cannot be applied"` for a hand-built mapping that breaks the format (a `default` value that cannot be copied, `ops` that is not a list). It never throws. `default` inserts a fresh copy of its value each time, so items never share it.
+
+### Who converts
+
+- The receiver converts. A provider sends its own kind version (on `/mc/v2`; on `/mc/v1` it sends only version 1); the receiver maps it to the version it reads.
+- An app's own mappings apply only to its own kinds. `acceptAppMappings(appId, raw)` keeps a mapping only when `from` is one of that app's kinds and `to` is a standard kind or another of its own, and drops the rest.
+- No chain, not offered. `findChain(mappings, from, to)` returns the shortest chain of at most 8 mappings (`MAX_MAPPING_CHAIN`), `[]` when `from` equals `to`, or null. Cycles are safe. Of two chains of the same length, the first one found breadth-first wins: the one whose first step comes earlier in the list, then, if the first steps are the same, whose second step comes earlier, and so on. `offerableKinds(provides, wants, mappings)` returns one `Offer` (`{ want, from, chain }`) per want that some provided kind reaches, preferring an exact match, then the shortest chain, then `provides` order. A want with no chain is left out, so that pair is never offered.
+
+```ts
+import { offerableKinds, parseMapping } from "music-connections";
+
+// A provider sends listens@2 (on /mc/v2); this receiver reads listens@1.
+const v2to1 = parseMapping({ from: "listens@2", to: "listens@1", ops: [{ op: "rename", path: "plays", to: "count" }] })!;
+offerableKinds(["listens@2"], ["listens@1", "ratings@1"], [v2to1]);
+// [{ want: "listens@1", from: "listens@2", chain: [v2to1] }]  (ratings@1 is not offered)
+```
+
+### The catalogue
+
+The catalogue lists the standard kinds, the JSON Schema of each version, and the standard mappings between versions. It lives in this repository under `catalogue/`:
+
+- `kinds/<kind>/<n>.schema.json`: the JSON Schema of `kind@n`. The six v1 schemas are generated from the zod schemas (`capabilityJsonSchema`).
+- `mappings/*.json`: one standard mapping per file (none yet).
+- `releases/<serial>.json`: a bundle `{ "format": "mc-catalogue/1", "serial", "kinds", "mappings" }`, where `kinds` is `{ "<kind>": { "versions": { "<n>": <schema> } } }`. A release never changes; a new one gets the next serial.
+- `index.json`: `{ "format", "serial", "bundle": "releases/<serial>.json", "sha256" }`, the newest release and the SHA-256 of its exact bytes.
+
+Reading it:
+
+- `parseCatalogue(raw)` returns `{ catalogue, dropped }`, or null when the bundle breaks a rule: the format (`CATALOGUE_FORMAT`), a positive integer serial, standard kind names only (app kinds live in app manifests), version keys 1 to 9999, object schemas, all six capabilities at version 1, at most 500 mappings (`MAX_CATALOGUE_MAPPINGS`), and no two kept mappings with the same `from` and `to`. One mapping that `parseMapping` refuses (an op from a newer catalogue, say) or that names a kind version the bundle does not define is dropped and counted in `dropped`; the rest of the catalogue still loads.
+- `baseCatalogue()` is the catalogue built into this package: serial 0, the six v1 kinds, no mappings.
+- `CatalogueIndexSchema` checks an index, and `sha256Hex(text)` digests a string's UTF-8 bytes (Web Crypto). `MAX_CATALOGUE_BYTES` (1 MB) caps a bundle body.
+
+Loading it at run time:
+
+- `loadCatalogue({ fetch, store, indexUrl? })` fetches the index from one fixed URL, `CATALOGUE_INDEX_URL` (`https://raw.githubusercontent.com/xooxoxxo/music-connections/main/catalogue/index.json`), then the bundle it names, resolved next to the index. Both requests refuse redirects, time out after 10 s (`REMOTE_TIMEOUT_MS`) and accept only `200`. The index is capped at 64 KB (`MAX_MANIFEST_BYTES`) and the bundle at `MAX_CATALOGUE_BYTES`. The bundle's bytes must match the index's `sha256`, and its serial must equal the index's.
+- A serial never goes backwards. If the index is older than the cached bundle, the cache stays (`"catalogue older than cache"`). If it is the same serial, the cache stays and the bundle is not fetched.
+- On success the bundle text is saved to `store` and the result is `{ catalogue, source: "fetched" }`. On any failure the result is the last good bundle from `store` (`source: "cache"`), else `baseCatalogue()` (`source: "base"`), with a fixed `reason`: `"catalogue unreachable"`, `"catalogue index invalid"`, `"catalogue too large"`, `"catalogue digest mismatch"`, `"catalogue invalid"` or `"catalogue older than cache"`. It never throws, so a receiver with no network still works on version 1 of every kind.
+- `store` is `{ load(): Promise<string | null>; save(text): Promise<void> }`. `memoryCatalogueStore()` keeps it in memory; keep it in a file or a database row to survive restarts. When to refresh is yours: once a day is plenty.
+- The digest proves the bundle is the one the index names and that it arrived whole; it does not prove who wrote it. The safety against a hostile catalogue is that mappings are data, built only from the fixed list of operations above.
+
+```ts
+import { loadCatalogue, memoryCatalogueStore, pull, userAgentFor } from "music-connections";
+import { pinnedFetch } from "music-connections/node";
+
+const loaded = await loadCatalogue({
+  // In Node, pass a fetch built on pinnedFetch so the address rules apply here too.
+  fetch: (u, init) => pinnedFetch(String(u), init ?? {}, {
+    trustedPublicHosts: ["raw.githubusercontent.com"],
+    userAgent: userAgentFor("myapp", "1.0.0"),
+  }),
+  store: memoryCatalogueStore(),
+});
+if (loaded.reason) console.warn(loaded.reason); // fixed string, safe to log
+
+await pull({ url, capability: "listens", cursor, apply, mappings: loaded.catalogue.mappings }, deps);
+```
+
+Maintainers build a release with `pnpm catalogue <serial>`. It regenerates the v1 kind schemas, writes the bundle and the index, and refuses to change an existing release or to publish a mapping `parseCatalogue` would drop. A test checks that the committed files still match the code.
+
+## 6. This package
 
 ```ts
 import {
   CAPABILITIES, ManifestSchema, FeedPageSchema, CAPABILITY_DATA, capabilityJsonSchema,
-  encodeCursor, decodeCursor, CursorError, buildFeedPage, pull, NeedsReapproval, runConformance,
+  encodeCursor, decodeCursor, CursorError, buildFeedPage, pageKind, pull, NeedsReapproval, NoMappingChain, runConformance,
+  kindRef, parseKindRef, isKindRef, parseMapping, MappingSchema, MAPPING_OPS, UNITS, applyMappings, acceptAppMappings,
+  findChain, offerableKinds, CATALOGUE_FORMAT, CATALOGUE_INDEX_URL, CatalogueIndexSchema, parseCatalogue, baseCatalogue,
+  loadCatalogue, memoryCatalogueStore, sha256Hex,
 } from "music-connections";
 ```
 
 - `ManifestSchema`, `FeedPageSchema(dataSchema)`, `CAPABILITY_DATA[capability]`: zod (v4 API) schemas.
 - `capabilityJsonSchema(capability)`: JSON Schema for `/mc/v1/schema/<capability>.json`.
 - `encodeCursor` / `decodeCursor`: cursor codec over `(changed_at, id)`. `decodeCursor` throws `CursorError` on anything malformed, which a server should map to `400`.
-- `buildFeedPage(rows, limit)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`.
+- `buildFeedPage(rows, limit, prev?, kind?)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`. Pass `kind` (a `kind@n` reference) to label the page; any other `kind` throws `TypeError("invalid kind label")`.
+- `pageKind(page, capability)`: the `kind@n` a page carries; `<capability>@1` when it has no label, `null` when the label is invalid.
+- `kindRef`, `parseKindRef`, `isKindRef` (and `isKindName`, `isAppKind`, `kindOwner`, `isAppId`): build and check `kind@n` references. See section 5, "Kinds and versions".
+- `parseMapping`, `MappingSchema`, `MAPPING_OPS`, `UNITS`, `applyMappings`: read and run data-only mappings. `acceptAppMappings(appId, raw)` keeps only what an app may publish for its own kinds. See "Mappings" and "Who converts".
+- `findChain`, `offerableKinds` (returns `Offer`s): which provided kind version reaches which wanted one, and through which mappings. See "Who converts".
+- `CATALOGUE_FORMAT`, `CatalogueIndexSchema`, `parseCatalogue`, `baseCatalogue`, `sha256Hex`: read and check a catalogue bundle. `loadCatalogue`, `memoryCatalogueStore`, `CATALOGUE_INDEX_URL`: fetch it with a digest check and a last-good cache. See "The catalogue".
 - `pull(options, deps)`: consumer loop with paging, one token refresh on `401`, re-snapshot on `410`, `Retry-After` handling, per-item validation and a page cap (`truncated` is set when the cap is hit). `NeedsReapproval` is thrown when the token family is dead.
+  - Converting: `want` is the kind version `apply` receives (default `<capability>@1`), `mappings` the mappings it may use (default none), and `dataSchema` the zod schema for `want`'s data (default `CAPABILITY_DATA[capability]`; required when `want` is not `<capability>@1`, otherwise `pull` throws `TypeError` before any request). A `want` that is not a valid `kind@n` reference throws `TypeError("invalid want")`, also before any request. For each page, `pull` reads the label with `pageKind`; an invalid label fails the page with `"invalid kind label"`. It then finds a chain from the label to `want`. With no chain it throws `NoMappingChain` (`from`, `to`, message `"no mapping to the wanted kind"`) before applying that page; earlier pages stay applied, and they are checkpointed only when the caller passes `onPage` (without it, the cursor of the earlier pages is lost with the error, as with any other error `pull` throws).
+  - Each upsert's data is mapped first, then checked against `dataSchema`, and `apply` receives the schema's output, so unknown fields are dropped. An item the mapping refuses or the schema rejects is skipped (`skipped`); the pull goes on. A delete passes through with `data: null`. `converted` counts the applied upserts that went through a non-empty chain.
 
 ### Protocol rules
 
@@ -173,7 +291,7 @@ const res = await pinnedFetch(url, { headers: { accept: "application/json" } }, 
 
 ### Run the conformance suite
 
-`runConformance` checks a running server against the rules above: the manifest parses; each provided feed answers `401` without a token and a valid page with one; an invalid `since` cursor gets `400`; following `next` (500 items per page) advances and terminates; the page walk stops after 50 pages and reports a note rather than a failure if data is still advancing; and the schema endpoint returns HTTP 200 with a JSON Schema object.
+`runConformance` checks a running server against the rules above: the manifest parses; each provided feed answers `401` without a token and a valid page with one; an invalid `since` cursor gets `400`; a page labels itself `<capability>@1` or not at all; following `next` (500 items per page) advances and terminates; the page walk stops after 50 pages and reports a note rather than a failure if data is still advancing; and the schema endpoint returns HTTP 200 with a JSON Schema object.
 
 ```ts
 import { runConformance } from "music-connections";
