@@ -37,6 +37,13 @@ describe("findChain", () => {
     const first = mk("a@1", "b@1");
     const second = mk("a@1", "b@1");
     expect(findChain([first, second], "a@1", "b@1")![0]).toBe(first);
+    // The first chain found breadth-first wins: earliest first step, then earliest next step.
+    // Here the other chain holds the earliest mapping in the list (b->d), yet it loses.
+    const bd = mk("b@1", "d@1");
+    const ac = mk("a@1", "c@1");
+    const cd = mk("c@1", "d@1");
+    const ab = mk("a@1", "b@1");
+    expect(findChain([bd, ac, cd, ab], "a@1", "d@1")).toEqual([ac, cd]);
   });
 
   it("returns a new array the caller may change", () => {

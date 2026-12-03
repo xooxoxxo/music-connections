@@ -127,12 +127,16 @@ describe("parseCatalogue", () => {
   });
 
   it("keeps copies, so later changes to the raw input do not reach it", () => {
-    const raw = cat([good]) as { kinds: Catalogue["kinds"]; mappings: unknown[] };
+    // A fresh baseCatalogue(), not cat(): cat() shares base.kinds' nested objects with every later test.
+    const fresh = baseCatalogue();
+    const kinds: Catalogue["kinds"] = { ...fresh.kinds, listens: { versions: { "1": {}, "2": {} } } };
+    const raw = { ...fresh, serial: 3, kinds, mappings: [good] as unknown[] };
     const { catalogue } = parseCatalogue(raw)!;
     raw.kinds.ratings!.versions["1"]!.type = "changed";
     raw.mappings.length = 0;
     expect(catalogue.kinds.ratings!.versions["1"]).toEqual(capabilityJsonSchema("ratings"));
     expect(catalogue.mappings).toHaveLength(1);
+    expect(base.kinds.ratings!.versions["1"]).toEqual(capabilityJsonSchema("ratings"));
   });
 
   it("accepts the base catalogue once it has a positive serial", () => {

@@ -38,6 +38,7 @@ describe("kindRef and isKindRef", () => {
     expect(() => kindRef("a.b.c", 1)).toThrow(TypeError);
     for (const v of [-1, 1.5, 10000, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => kindRef("listens", v), String(v)).toThrow(TypeError);
     for (const k of ["", "Listens", "x.", ".x", "__proto__"]) expect(() => kindRef(k, 1), k).toThrow(TypeError);
+    for (const k of [null, undefined, 7, ["listens"]]) expect(() => kindRef(k as never, 1), String(k)).toThrow(new TypeError("invalid kind name"));
   });
 
   it("isKindRef agrees with parseKindRef", () => {
@@ -48,6 +49,15 @@ describe("kindRef and isKindRef", () => {
 });
 
 describe("kind names", () => {
+  it("refuses values that are not strings, never coercing them", () => {
+    for (const bad of [null, undefined, 7, {}, ["listens"], { toString: () => "listens" }]) {
+      expect(isAppId(bad), String(bad)).toBe(false);
+      expect(isKindName(bad), String(bad)).toBe(false);
+      expect(isAppKind(bad), String(bad)).toBe(false);
+      expect(kindOwner(bad), String(bad)).toBeNull();
+    }
+  });
+
   it("app kinds have an owner, standard kinds do not", () => {
     expect(isAppKind("discogs-bridge.wantlist")).toBe(true);
     expect(isAppKind("listens")).toBe(false);

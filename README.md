@@ -180,17 +180,18 @@ Path rules:
 Reading and applying:
 
 - `parseMapping(raw)` returns the mapping, or null when it breaks any rule. `MappingSchema` is the zod schema behind it. A parsed mapping stores copies (the table, and the `default` value as its JSON round trip), so later changes to the raw input do not reach it.
-- `applyMappings(data, chain)` runs a chain over one item's data on a copy and never changes its input. It returns `{ ok: true, data }`, or `{ ok: false, reason }` with a fixed reason: `"not an object"`, or `"item cannot be copied"` for data nested too deep to copy. It never throws. `default` inserts a fresh copy of its value each time, so items never share it.
+- `applyMappings(data, chain)` runs a chain over one item's data on a copy and never changes its input. It returns `{ ok: true, data }`, or `{ ok: false, reason }` with a fixed reason: `"not an object"`, `"item cannot be copied"` for data nested too deep to copy, or `"mapping cannot be applied"` for a hand-built mapping that breaks the format (a `default` value that cannot be copied, `ops` that is not a list). It never throws. `default` inserts a fresh copy of its value each time, so items never share it.
 
 ### Who converts
 
-- The receiver converts. A provider sends its own kind version; the receiver maps it to the version it reads.
+- The receiver converts. A provider sends its own kind version (on `/mc/v2`; on `/mc/v1` it sends only version 1); the receiver maps it to the version it reads.
 - An app's own mappings apply only to its own kinds. `acceptAppMappings(appId, raw)` keeps a mapping only when `from` is one of that app's kinds and `to` is a standard kind or another of its own, and drops the rest.
-- No chain, not offered. `findChain(mappings, from, to)` returns the shortest chain of at most 8 mappings (`MAX_MAPPING_CHAIN`), `[]` when `from` equals `to`, or null. Cycles are safe, and of two chains of the same length the one using earlier mappings wins. `offerableKinds(provides, wants, mappings)` returns one `Offer` (`{ want, from, chain }`) per want that some provided kind reaches, preferring an exact match, then the shortest chain, then `provides` order. A want with no chain is left out, so that pair is never offered.
+- No chain, not offered. `findChain(mappings, from, to)` returns the shortest chain of at most 8 mappings (`MAX_MAPPING_CHAIN`), `[]` when `from` equals `to`, or null. Cycles are safe. Of two chains of the same length, the first one found breadth-first wins: the one whose first step comes earlier in the list, then, if the first steps are the same, whose second step comes earlier, and so on. `offerableKinds(provides, wants, mappings)` returns one `Offer` (`{ want, from, chain }`) per want that some provided kind reaches, preferring an exact match, then the shortest chain, then `provides` order. A want with no chain is left out, so that pair is never offered.
 
 ```ts
 import { offerableKinds, parseMapping } from "music-connections";
 
+// A provider sends listens@2 (on /mc/v2); this receiver reads listens@1.
 const v2to1 = parseMapping({ from: "listens@2", to: "listens@1", ops: [{ op: "rename", path: "plays", to: "count" }] })!;
 offerableKinds(["listens@2"], ["listens@1", "ratings@1"], [v2to1]);
 // [{ want: "listens@1", from: "listens@2", chain: [v2to1] }]  (ratings@1 is not offered)
@@ -253,14 +254,14 @@ import {
 - `ManifestSchema`, `FeedPageSchema(dataSchema)`, `CAPABILITY_DATA[capability]`: zod (v4 API) schemas.
 - `capabilityJsonSchema(capability)`: JSON Schema for `/mc/v1/schema/<capability>.json`.
 - `encodeCursor` / `decodeCursor`: cursor codec over `(changed_at, id)`. `decodeCursor` throws `CursorError` on anything malformed, which a server should map to `400`.
-- `buildFeedPage(rows, limit, prev?, kind?)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`. Pass `kind` (a `kind@n` reference) to label the page.
+- `buildFeedPage(rows, limit, prev?, kind?)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`. Pass `kind` (a `kind@n` reference) to label the page; any other `kind` throws `TypeError("invalid kind label")`.
 - `pageKind(page, capability)`: the `kind@n` a page carries; `<capability>@1` when it has no label, `null` when the label is invalid.
 - `kindRef`, `parseKindRef`, `isKindRef` (and `isKindName`, `isAppKind`, `kindOwner`, `isAppId`): build and check `kind@n` references. See section 5, "Kinds and versions".
 - `parseMapping`, `MappingSchema`, `MAPPING_OPS`, `UNITS`, `applyMappings`: read and run data-only mappings. `acceptAppMappings(appId, raw)` keeps only what an app may publish for its own kinds. See "Mappings" and "Who converts".
 - `findChain`, `offerableKinds` (returns `Offer`s): which provided kind version reaches which wanted one, and through which mappings. See "Who converts".
 - `CATALOGUE_FORMAT`, `CatalogueIndexSchema`, `parseCatalogue`, `baseCatalogue`, `sha256Hex`: read and check a catalogue bundle. `loadCatalogue`, `memoryCatalogueStore`, `CATALOGUE_INDEX_URL`: fetch it with a digest check and a last-good cache. See "The catalogue".
 - `pull(options, deps)`: consumer loop with paging, one token refresh on `401`, re-snapshot on `410`, `Retry-After` handling, per-item validation and a page cap (`truncated` is set when the cap is hit). `NeedsReapproval` is thrown when the token family is dead.
-  - Converting: `want` is the kind version `apply` receives (default `<capability>@1`), `mappings` the mappings it may use (default none), and `dataSchema` the zod schema for `want`'s data (default `CAPABILITY_DATA[capability]`; required when `want` is not `<capability>@1`, otherwise `pull` throws `TypeError` before any request). For each page, `pull` reads the label with `pageKind`; an invalid label fails the page with `"invalid kind label"`. It then finds a chain from the label to `want`. With no chain it throws `NoMappingChain` (`from`, `to`, message `"no mapping to the wanted kind"`) before applying that page; earlier pages stay applied and checkpointed.
+  - Converting: `want` is the kind version `apply` receives (default `<capability>@1`), `mappings` the mappings it may use (default none), and `dataSchema` the zod schema for `want`'s data (default `CAPABILITY_DATA[capability]`; required when `want` is not `<capability>@1`, otherwise `pull` throws `TypeError` before any request). A `want` that is not a valid `kind@n` reference throws `TypeError("invalid want")`, also before any request. For each page, `pull` reads the label with `pageKind`; an invalid label fails the page with `"invalid kind label"`. It then finds a chain from the label to `want`. With no chain it throws `NoMappingChain` (`from`, `to`, message `"no mapping to the wanted kind"`) before applying that page; earlier pages stay applied, and they are checkpointed only when the caller passes `onPage` (without it, the cursor of the earlier pages is lost with the error, as with any other error `pull` throws).
   - Each upsert's data is mapped first, then checked against `dataSchema`, and `apply` receives the schema's output, so unknown fields are dropped. An item the mapping refuses or the schema rejects is skipped (`skipped`); the pull goes on. A delete passes through with `data: null`. `converted` counts the applied upserts that went through a non-empty chain.
 
 ### Protocol rules

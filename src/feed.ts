@@ -1,8 +1,13 @@
 import { encodeCursor } from "./cursor.js";
-import { isKindRef, kindRef, type KindRef } from "./kinds.js";
+import { isKindRef, kindRef, parseKindRef, type KindRef } from "./kinds.js";
 export type ChangeRow<D> = { id: string; key: string; op: "upsert" | "delete"; changed_at: string; data: D | null };
-/** Build one feed page. `kind` labels the page (`<kind>@<version>`); without it the page has no `kind` field. */
+/**
+ * Build one feed page. `kind` labels the page (`<kind>@<version>`); without it
+ * the page has no `kind` field. Throws TypeError("invalid kind label") when
+ * `kind` is given but is not a valid `kind@n` reference.
+ */
 export function buildFeedPage<D>(rows: ChangeRow<D>[], limit: number, prev = "", kind?: KindRef) {
+  if (kind !== undefined && parseKindRef(kind) === null) throw new TypeError("invalid kind label");
   const page = rows.slice(0, limit);
   const last = page.at(-1);
   return {

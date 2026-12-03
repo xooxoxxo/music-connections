@@ -8,6 +8,10 @@ describe("buildFeedPage kind label", () => {
     expect(buildFeedPage([row(1)], 10, "", "listens@2").kind).toBe("listens@2");
     expect(buildFeedPage([row(1)], 10)).not.toHaveProperty("kind");
   });
+  it("throws TypeError on a label that is not kind@n", () => {
+    for (const bad of ["not a label", "", "listens", "listens@01", 7, null])
+      expect(() => buildFeedPage([row(1)], 10, "", bad as never), String(bad)).toThrow(new TypeError("invalid kind label"));
+  });
 });
 
 describe("pageKind", () => {

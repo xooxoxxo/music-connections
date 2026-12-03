@@ -16,7 +16,8 @@ Kinds, versions and mappings: a receiver can read a newer kind version than the 
 
 ### Changed
 
-- `pull` reads each page's `kind` label, also for callers that pass none of the new options. A page with an invalid label fails with `"invalid kind label"`. A page whose label has no chain to `<capability>@1` stops the pull with `NoMappingChain` before any of its items are applied; earlier pages stay applied and checkpointed. An older version ignored the label, read the page as version 1 and skipped the items that failed, so its cursor moved past them.
+- `pull` reads each page's `kind` label, also for callers that pass none of the new options. A page with an invalid label fails with `"invalid kind label"`. A page whose label has no chain to `<capability>@1` stops the pull with `NoMappingChain` before any of its items are applied; earlier pages stay applied, and are checkpointed only through `onPage` when the caller passes it. An older version ignored the label, read the page as version 1 and skipped the items that failed, so its cursor moved past them.
+- `FeedPageSchema` now types the optional `kind` field. Code that uses `FeedPageSchema` directly gets a schema failure for a page whose `kind` is not a string (or is longer than 140 characters); 0.3.0 accepted such a page.
 - `PullResult` has a new required field, `converted`. Code that only reads a `PullResult` is unaffected; code that builds one (a test double, a wrapper) must add it to type-check.
 - `runConformance` checks the page label. On `/mc/v1` a page carries no label or exactly `<capability>@1`: any other valid label fails with `<capability>: label other than <capability>@1 on /mc/v1`, and an invalid one with `<capability>: invalid kind label`.
 - The protocol now says that on `/mc/v1` a provider sends only version 1 of each kind. Versions above 1 need `/mc/v2`, which is still to come.

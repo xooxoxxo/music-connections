@@ -19,21 +19,25 @@ const PART_RE = new RegExp(`^${PART}$`);
 const NAME_RE = new RegExp(`^${NAME}$`);
 const REF_RE = new RegExp(`^(${NAME})@([1-9][0-9]{0,3})$`);
 
-/** One name part: a valid app id (and a valid standard kind name). */
-export const isAppId = (s: string): boolean => PART_RE.test(s);
+/** One name part: a valid app id (and a valid standard kind name). False for anything that is not a string. */
+export const isAppId = (s: unknown): boolean => typeof s === "string" && PART_RE.test(s);
 
-/** A standard kind name or an app kind name. */
-export const isKindName = (s: string): boolean => NAME_RE.test(s);
+/** A standard kind name or an app kind name. False for anything that is not a string. */
+export const isKindName = (s: unknown): boolean => typeof s === "string" && NAME_RE.test(s);
 
 /** An app kind name: `<app-id>.<name>`. */
-export const isAppKind = (name: string): boolean => isKindName(name) && name.includes(".");
+export const isAppKind = (name: unknown): boolean => isKindName(name) && (name as string).includes(".");
 
 /** The app id that owns an app kind, or null for a standard kind (or a name that is not a kind). */
-export const kindOwner = (name: string): string | null => (isAppKind(name) ? name.slice(0, name.indexOf(".")) : null);
+export const kindOwner = (name: unknown): string | null => {
+  if (!isAppKind(name)) return null;
+  const s = name as string;
+  return s.slice(0, s.indexOf("."));
+};
 
 const isKindVersion = (n: number): boolean => Number.isInteger(n) && n >= 1 && n <= MAX_KIND_VERSION;
 
-/** Write `kind@version`. Throws TypeError on a bad kind name or version. */
+/** Write `kind@version`. Throws TypeError on a bad kind name (a non-string included) or version. */
 export const kindRef = (kind: string, version: number): KindRef => {
   if (!isKindName(kind)) throw new TypeError("invalid kind name");
   if (!isKindVersion(version)) throw new TypeError("invalid kind version");

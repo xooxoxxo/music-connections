@@ -130,6 +130,18 @@ describe("applyMappings", () => {
     expect(applyMappings({ a: 1, f: () => 1 }, chain)).toEqual({ ok: false, reason: "item cannot be copied" });
   });
 
+  it("refuses a hand-built mapping it cannot apply instead of throwing", () => {
+    const fnDefault = { from: "listens@2", to: "listens@1", ops: [{ op: "default", path: "b", value: () => 1 }] } as unknown as Mapping;
+    const noOps = { from: "listens@2", to: "listens@1", ops: null } as unknown as Mapping;
+    const input = { a: 1 };
+    for (const bad of [fnDefault, noOps]) {
+      expect(() => applyMappings(input, [bad])).not.toThrow();
+      expect(applyMappings(input, [bad])).toEqual({ ok: false, reason: "mapping cannot be applied" });
+    }
+    expect(applyMappings(input, null as never)).toEqual({ ok: false, reason: "mapping cannot be applied" });
+    expect(input).toEqual({ a: 1 });
+  });
+
   it("treats a path through a missing or non-object parent as a no-op", () => {
     expect(run({ a: 1 }, [m([{ op: "drop", path: "a.b.c" }])])).toEqual({ a: 1 });
     expect(run({ a: [1, 2] }, [m([{ op: "drop", path: "a.length" }])])).toEqual({ a: [1, 2] });

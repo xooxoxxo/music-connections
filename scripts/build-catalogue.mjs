@@ -1,5 +1,6 @@
 // Build a catalogue release: node scripts/build-catalogue.mjs <serial> (after tsc -b; `pnpm catalogue <serial>`).
 //
+// 0. Refuses a serial below the one in the existing catalogue/index.json, before writing anything.
 // 1. Writes catalogue/kinds/<capability>/1.schema.json from capabilityJsonSchema.
 // 2. Builds the bundle from every catalogue/kinds/<kind>/<n>.schema.json and
 //    catalogue/mappings/*.json (one mapping per file; the folder may be missing).
@@ -21,6 +22,13 @@ const serial = Number(arg);
 const dir = join(import.meta.dirname, "..", "catalogue");
 const toJson = (value) => JSON.stringify(value, null, 2) + "\n";
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+// A serial never goes backwards: clients with no cache trust whatever index.json names.
+if (existsSync(join(dir, "index.json"))) {
+  const published = CatalogueIndexSchema.safeParse(readJson(join(dir, "index.json")));
+  if (!published.success) fail("catalogue/index.json exists but is not a valid index");
+  if (serial < published.data.serial) fail(`serial ${serial} is below the published serial ${published.data.serial}; a serial never goes backwards`);
+}
 
 for (const c of CAPABILITIES) {
   mkdirSync(join(dir, "kinds", c), { recursive: true });

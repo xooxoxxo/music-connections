@@ -11,8 +11,10 @@ import type { Mapping } from "./mapping.js";
 /**
  * The shortest chain of mappings from `from` to `to`, or null when there is
  * none within MAX_MAPPING_CHAIN steps. `[]` when `from === to`. Breadth-first:
- * each kind is visited once, so cycles end, and edges are tried in list order,
- * so of two chains of the same length the one using earlier mappings wins.
+ * each kind is visited once, so cycles end, and edges are tried in list order.
+ * Of two chains of the same length, the first one found breadth-first wins:
+ * the one whose first step comes earlier in `mappings`, then, if the first
+ * steps are the same, whose second step comes earlier, and so on.
  */
 export const findChain = (mappings: readonly Mapping[], from: KindRef, to: KindRef): Mapping[] | null => {
   if (from === to) return [];

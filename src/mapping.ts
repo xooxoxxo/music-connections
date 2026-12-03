@@ -40,7 +40,7 @@ export type Mapping = { from: KindRef; to: KindRef; ops: MappingOp[] };
 
 export type ApplyResult =
   | { ok: true; data: Record<string, unknown> }
-  | { ok: false; reason: "not an object" | "item cannot be copied" };
+  | { ok: false; reason: "not an object" | "item cannot be copied" | "mapping cannot be applied" };
 
 const SEGMENT_RE = /^[a-z_][a-z0-9_]{0,63}$/;
 const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
@@ -292,7 +292,8 @@ const applyOp = (data: Record<string, unknown>, op: MappingOp): void => {
  * never changed. Mappings run in chain order and ops in list order. A path
  * that does not reach anything is a no-op, never an error. Data that is not a
  * plain object, or that cannot be copied (nested too deep, or holding a
- * function), gives `{ ok: false }` with a fixed reason; it never throws.
+ * function), gives `{ ok: false }` with a fixed reason, and so does a
+ * hand-built mapping that cannot be applied; it never throws.
  */
 export const applyMappings = (data: unknown, chain: readonly Mapping[]): ApplyResult => {
   if (!isPlainObject(data)) return { ok: false, reason: "not an object" };
@@ -303,6 +304,12 @@ export const applyMappings = (data: unknown, chain: readonly Mapping[]): ApplyRe
     // Too deep to copy (RangeError) or not copyable (DataCloneError): refuse the item, never throw.
     return { ok: false, reason: "item cannot be copied" };
   }
-  for (const mapping of chain) for (const op of mapping.ops) applyOp(out, op);
+  try {
+    for (const mapping of chain) for (const op of mapping.ops) applyOp(out, op);
+  } catch {
+    // Only a hand-built mapping gets here (a `default` value that cannot be copied, `ops` that is
+    // not a list): parsed mappings cannot. Refuse the item, never throw.
+    return { ok: false, reason: "mapping cannot be applied" };
+  }
   return { ok: true, data: out };
 };
