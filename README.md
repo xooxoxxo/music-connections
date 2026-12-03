@@ -244,6 +244,9 @@ Maintainers build a release with `pnpm catalogue <serial>`. It regenerates the v
 import {
   CAPABILITIES, ManifestSchema, FeedPageSchema, CAPABILITY_DATA, capabilityJsonSchema,
   encodeCursor, decodeCursor, CursorError, buildFeedPage, pageKind, pull, NeedsReapproval, NoMappingChain, runConformance,
+  kindRef, parseKindRef, isKindRef, parseMapping, MappingSchema, MAPPING_OPS, UNITS, applyMappings, acceptAppMappings,
+  findChain, offerableKinds, CATALOGUE_FORMAT, CATALOGUE_INDEX_URL, CatalogueIndexSchema, parseCatalogue, baseCatalogue,
+  loadCatalogue, memoryCatalogueStore, sha256Hex,
 } from "music-connections";
 ```
 
@@ -252,7 +255,10 @@ import {
 - `encodeCursor` / `decodeCursor`: cursor codec over `(changed_at, id)`. `decodeCursor` throws `CursorError` on anything malformed, which a server should map to `400`.
 - `buildFeedPage(rows, limit, prev?, kind?)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`. Pass `kind` (a `kind@n` reference) to label the page.
 - `pageKind(page, capability)`: the `kind@n` a page carries; `<capability>@1` when it has no label, `null` when the label is invalid.
-- Kinds, mappings and chains (`kindRef`, `parseKindRef`, `parseMapping`, `applyMappings`, `acceptAppMappings`, `findChain`, `offerableKinds`) and the catalogue (`parseCatalogue`, `baseCatalogue`, `CatalogueIndexSchema`, `sha256Hex`, `loadCatalogue`, `memoryCatalogueStore`, `CATALOGUE_INDEX_URL`): see section 5.
+- `kindRef`, `parseKindRef`, `isKindRef` (and `isKindName`, `isAppKind`, `kindOwner`, `isAppId`): build and check `kind@n` references. See section 5, "Kinds and versions".
+- `parseMapping`, `MappingSchema`, `MAPPING_OPS`, `UNITS`, `applyMappings`: read and run data-only mappings. `acceptAppMappings(appId, raw)` keeps only what an app may publish for its own kinds. See "Mappings" and "Who converts".
+- `findChain`, `offerableKinds` (returns `Offer`s): which provided kind version reaches which wanted one, and through which mappings. See "Who converts".
+- `CATALOGUE_FORMAT`, `CatalogueIndexSchema`, `parseCatalogue`, `baseCatalogue`, `sha256Hex`: read and check a catalogue bundle. `loadCatalogue`, `memoryCatalogueStore`, `CATALOGUE_INDEX_URL`: fetch it with a digest check and a last-good cache. See "The catalogue".
 - `pull(options, deps)`: consumer loop with paging, one token refresh on `401`, re-snapshot on `410`, `Retry-After` handling, per-item validation and a page cap (`truncated` is set when the cap is hit). `NeedsReapproval` is thrown when the token family is dead.
   - Converting: `want` is the kind version `apply` receives (default `<capability>@1`), `mappings` the mappings it may use (default none), and `dataSchema` the zod schema for `want`'s data (default `CAPABILITY_DATA[capability]`; required when `want` is not `<capability>@1`, otherwise `pull` throws `TypeError` before any request). For each page, `pull` reads the label with `pageKind`; an invalid label fails the page with `"invalid kind label"`. It then finds a chain from the label to `want`. With no chain it throws `NoMappingChain` (`from`, `to`, message `"no mapping to the wanted kind"`) before applying that page; earlier pages stay applied and checkpointed.
   - Each upsert's data is mapped first, then checked against `dataSchema`, and `apply` receives the schema's output, so unknown fields are dropped. An item the mapping refuses or the schema rejects is skipped (`skipped`); the pull goes on. A delete passes through with `data: null`. `converted` counts the applied upserts that went through a non-empty chain.

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.4.0
+
+Kinds, versions and mappings: a receiver can read a newer kind version than the one it was built for, by converting it with data-only mappings from a published catalogue.
+
+### Added
+
+- `kinds`: kind names and `kind@n` references (`KindRef`), with `kindRef`, `parseKindRef`, `isKindRef`, `isKindName`, `isAppKind`, `kindOwner` and `isAppId`. An app may define its own kinds, named `<app-id>.<name>`.
+- Feed page label: `FeedPageSchema` accepts an optional `kind` (`<kind>@<n>`), `buildFeedPage(rows, limit, prev?, kind?)` sets it, and `pageKind(page, capability)` reads it (`<capability>@1` when there is no label, null when it is invalid).
+- `mapping`: the data-only mapping format (`Mapping`, `MappingOp`, `MappingSchema`, `parseMapping`), its six operations (`MAPPING_OPS`: `rename`, `move`, `drop`, `default`, `map_values`, `convert_unit`) and units (`UNITS`, `Unit`, `JsonScalar`), `applyMappings` (`ApplyResult`, never throws), and `acceptAppMappings(appId, raw)`, which keeps only the mappings an app may publish for its own kinds.
+- `chain`: `findChain(mappings, from, to)` (shortest chain of at most 8 mappings) and `offerableKinds(provides, wants, mappings)`, which returns one `Offer` per want that some provided kind reaches.
+- The catalogue: `catalogue/` in this repository, release serial 1 with the JSON Schemas of the six v1 kinds and no mappings yet, built by `pnpm catalogue <serial>`. In the package: `CATALOGUE_FORMAT`, `Catalogue`, `CatalogueIndexSchema` (`CatalogueIndex`), `parseCatalogue`, `baseCatalogue`, `loadCatalogue` (`CatalogueLoad`, `CatalogueFailure`), `CatalogueStore`, `memoryCatalogueStore`, `sha256Hex` and `CATALOGUE_INDEX_URL`. `loadCatalogue` never throws: on any failure it falls back to the last good bundle in the store, then to `baseCatalogue()`.
+- `pull` options `want` (the kind version `apply` receives, default `<capability>@1`), `mappings` (default none) and `dataSchema` (required when `want` is not `<capability>@1`); `PullResult.converted`, the applied upserts that went through a non-empty chain; and `NoMappingChain`, thrown when a page's kind has no chain to `want`.
+- `limits`: `MAX_KIND_VERSION`, `MAX_KIND_REF_LENGTH`, `MAX_MAPPING_OPS`, `MAX_PATH_DEPTH`, `MAX_MAP_TABLE_ENTRIES`, `MAX_DEFAULT_VALUE_BYTES`, `MAX_MAPPING_CHAIN`, `MAX_CATALOGUE_BYTES` and `MAX_CATALOGUE_MAPPINGS`.
+
+### Changed
+
+- `pull` reads each page's `kind` label, also for callers that pass none of the new options. A page with an invalid label fails with `"invalid kind label"`. A page whose label has no chain to `<capability>@1` stops the pull with `NoMappingChain` before any of its items are applied; earlier pages stay applied and checkpointed. An older version ignored the label, read the page as version 1 and skipped the items that failed, so its cursor moved past them.
+- `PullResult` has a new required field, `converted`. Code that only reads a `PullResult` is unaffected; code that builds one (a test double, a wrapper) must add it to type-check.
+- `runConformance` checks the page label. On `/mc/v1` a page carries no label or exactly `<capability>@1`: any other valid label fails with `<capability>: label other than <capability>@1 on /mc/v1`, and an invalid one with `<capability>: invalid kind label`.
+- The protocol now says that on `/mc/v1` a provider sends only version 1 of each kind. Versions above 1 need `/mc/v2`, which is still to come.
+
+### Security
+
+- The catalogue bundle must match the SHA-256 in its index, and its serial never goes backwards. The digest proves integrity (the bundle is the one the index names and arrived whole), not authorship. Signing releases is a future item; until then the protection against a hostile catalogue is that mappings are data, limited to the six fixed operations.
+
 ## 0.3.0
 
 ### Fixed
