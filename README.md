@@ -131,7 +131,7 @@ Validate every inbound item against its schema. URLs must be absolute http(s) UR
 
 - Within `/mc/v1`, changes are additive only: new optional fields and new capabilities. Consumers ignore and drop what they do not know.
 - A breaking change ships as `/mc/v2` together with a new `protocol` value in the manifest.
-- Numbered kind versions live inside `/mc/v1` through the page label and the catalogue.
+- On `/mc/v1` every page is version 1 of its kind (label `<kind>@1` or no label). Higher kind versions need `/mc/v2`.
 - A service may re-read a peer's manifest periodically. Newly advertised capabilities should never be granted silently; they need a fresh approval.
 
 ## 5. This package
