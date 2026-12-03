@@ -58,3 +58,5 @@ export const MAX_PATH_DEPTH = 8;
 export const MAX_MAP_TABLE_ENTRIES = 200;
 /** Largest `default` value, in bytes of its JSON (UTF-8). */
 export const MAX_DEFAULT_VALUE_BYTES = 1024;
+/** Most mappings in one chain from a provided kind version to a wanted one. */
+export const MAX_MAPPING_CHAIN = 8;

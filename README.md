@@ -134,7 +134,69 @@ Validate every inbound item against its schema. URLs must be absolute http(s) UR
 - On `/mc/v1` every page is version 1 of its kind (label `<kind>@1` or no label). Higher kind versions need `/mc/v2`.
 - A service may re-read a peer's manifest periodically. Newly advertised capabilities should never be granted silently; they need a fresh approval.
 
-## 5. This package
+## 5. Kinds, versions and mappings
+
+### Kinds and versions
+
+A kind is a named data shape. Each capability is a standard kind with the same name (`listens`, `ratings`). An app may define its own kinds, named `<app-id>.<name>`, for example `myapp.wantlist`.
+
+- A name part is a lowercase letter followed by up to 63 lowercase letters, digits or `-`. An app id is one name part (`myapp`). A standard kind name is one name part. An app kind name is two name parts joined by exactly one dot.
+- A version is written `kind@n`, for example `listens@2` or `myapp.wantlist@1`. `n` is an integer from 1 to 9999 (`MAX_KIND_VERSION`) with no leading zero, so two references are the same exactly when their strings are equal. A reference longer than 140 characters (`MAX_KIND_REF_LENGTH`) is refused unread.
+- On `/mc/v1` every page is version 1 of its kind (label `<kind>@1` or no label). Higher versions need `/mc/v2`.
+
+```ts
+import { kindRef, parseKindRef, isKindRef, isKindName, isAppKind, kindOwner, isAppId } from "music-connections";
+
+kindRef("listens", 2);              // "listens@2"; throws TypeError on a bad name or version
+parseKindRef("myapp.wantlist@1");   // { kind: "myapp.wantlist", version: 1 }; null for anything else
+isKindRef("listens@02");            // false
+isAppKind("myapp.wantlist");        // true
+kindOwner("myapp.wantlist");        // "myapp"; null for a standard kind
+isAppId("myapp");                   // true
+```
+
+### Mappings
+
+A mapping turns data of one kind version into another: `{ "from": "listens@2", "to": "listens@1", "ops": [ ... ] }`. It is data only: 1 to 50 ops (`MAX_MAPPING_OPS`) from the six below (`MAPPING_OPS`), with no expressions, no scripts and no network. `from` and `to` must differ. Ops run in list order.
+
+| Op | Example | Effect |
+|---|---|---|
+| `rename` | `{ "op": "rename", "path": "plays", "to": "count" }` | Renames the key under the same parent. `to` is one name segment, never `*`. |
+| `move` | `{ "op": "move", "from": "when.day", "to": "date" }` | Moves the value to another path, creating plain-object parents. Neither path may use `*`. |
+| `drop` | `{ "op": "drop", "path": "source" }` | Deletes the key. |
+| `default` | `{ "op": "default", "path": "formats", "value": [] }` | Sets the value only when the key is absent. The value is JSON of at most 1024 bytes (`MAX_DEFAULT_VALUE_BYTES`). |
+| `map_values` | `{ "op": "map_values", "path": "formats.*.kind", "table": { "lp": "vinyl" }, "otherwise": "keep" }` | Replaces a string, number or boolean by its entry in the table (at most 200 scalar entries). `otherwise: "drop"` deletes an object field with no entry; array elements are kept. |
+| `convert_unit` | `{ "op": "convert_unit", "path": "rating", "from": "score-0-5", "to": "score-0-10" }` | Converts a number between two units of one group (4.5 becomes 9), rounded to 6 decimals. |
+
+Units (`UNITS`): the score group `score-0-1`, `score-0-5`, `score-0-10`, `score-0-100`, and the duration group `ms`, `s`, `min`, `h` (1500 `ms` becomes 1.5 `s`). A conversion never leaves its group.
+
+Path rules:
+
+- A path is 1 to 8 dot-separated segments (`MAX_PATH_DEPTH`). A segment is a field name (`[a-z_][a-z0-9_]{0,63}`, never `__proto__`, `constructor` or `prototype`) or `*`.
+- `*` appears at most once and fans out over the elements of an array only. It is the one repetition in a mapping, and the size of the data bounds it, not the mapping. `rename`, `drop` and `default` may not end with `*`; `map_values` and `convert_unit` may.
+- A field name reads only an own key of a plain object, never an inherited one. `map_values` looks up only the table's own keys.
+- A path that reaches nothing is a no-op, never an error.
+
+Reading and applying:
+
+- `parseMapping(raw)` returns the mapping, or null when it breaks any rule. `MappingSchema` is the zod schema behind it. A parsed mapping stores copies (the table, and the `default` value as its JSON round trip), so later changes to the raw input do not reach it.
+- `applyMappings(data, chain)` runs a chain over one item's data on a copy and never changes its input. It returns `{ ok: true, data }`, or `{ ok: false, reason }` with a fixed reason: `"not an object"`, or `"item cannot be copied"` for data nested too deep to copy. It never throws. `default` inserts a fresh copy of its value each time, so items never share it.
+
+### Who converts
+
+- The receiver converts. A provider sends its own kind version; the receiver maps it to the version it reads.
+- An app's own mappings apply only to its own kinds. `acceptAppMappings(appId, raw)` keeps a mapping only when `from` is one of that app's kinds and `to` is a standard kind or another of its own, and drops the rest.
+- No chain, not offered. `findChain(mappings, from, to)` returns the shortest chain of at most 8 mappings (`MAX_MAPPING_CHAIN`), `[]` when `from` equals `to`, or null. Cycles are safe, and of two chains of the same length the one using earlier mappings wins. `offerableKinds(provides, wants, mappings)` returns one `Offer` (`{ want, from, chain }`) per want that some provided kind reaches, preferring an exact match, then the shortest chain, then `provides` order. A want with no chain is left out, so that pair is never offered.
+
+```ts
+import { offerableKinds, parseMapping } from "music-connections";
+
+const v2to1 = parseMapping({ from: "listens@2", to: "listens@1", ops: [{ op: "rename", path: "plays", to: "count" }] })!;
+offerableKinds(["listens@2"], ["listens@1", "ratings@1"], [v2to1]);
+// [{ want: "listens@1", from: "listens@2", chain: [v2to1] }]  (ratings@1 is not offered)
+```
+
+## 6. This package
 
 ```ts
 import {
@@ -148,6 +210,7 @@ import {
 - `encodeCursor` / `decodeCursor`: cursor codec over `(changed_at, id)`. `decodeCursor` throws `CursorError` on anything malformed, which a server should map to `400`.
 - `buildFeedPage(rows, limit, prev?, kind?)`: pass up to `limit + 1` change rows ordered by `(changed_at, id)`; it builds the page, computes `next` and sets `more`. Pass `kind` (a `kind@n` reference) to label the page.
 - `pageKind(page, capability)`: the `kind@n` a page carries; `<capability>@1` when it has no label, `null` when the label is invalid.
+- Kinds, mappings and chains (`kindRef`, `parseKindRef`, `parseMapping`, `applyMappings`, `acceptAppMappings`, `findChain`, `offerableKinds`): see section 5.
 - `pull(options, deps)`: consumer loop with paging, one token refresh on `401`, re-snapshot on `410`, `Retry-After` handling, per-item validation and a page cap (`truncated` is set when the cap is hit). `NeedsReapproval` is thrown when the token family is dead.
 
 ### Protocol rules
