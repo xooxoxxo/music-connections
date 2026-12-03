@@ -38,7 +38,9 @@ export type MappingOp =
 
 export type Mapping = { from: KindRef; to: KindRef; ops: MappingOp[] };
 
-export type ApplyResult = { ok: true; data: Record<string, unknown> } | { ok: false; reason: "not an object" };
+export type ApplyResult =
+  | { ok: true; data: Record<string, unknown> }
+  | { ok: false; reason: "not an object" | "item cannot be copied" };
 
 const SEGMENT_RE = /^[a-z_][a-z0-9_]{0,63}$/;
 const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
@@ -288,11 +290,19 @@ const applyOp = (data: Record<string, unknown>, op: MappingOp): void => {
 /**
  * Run a chain of mappings over one item's data. Works on a copy: the input is
  * never changed. Mappings run in chain order and ops in list order. A path
- * that does not reach anything is a no-op, never an error.
+ * that does not reach anything is a no-op, never an error. Data that is not a
+ * plain object, or that cannot be copied (nested too deep, or holding a
+ * function), gives `{ ok: false }` with a fixed reason; it never throws.
  */
 export const applyMappings = (data: unknown, chain: readonly Mapping[]): ApplyResult => {
   if (!isPlainObject(data)) return { ok: false, reason: "not an object" };
-  const out = structuredClone(data);
+  let out: Record<string, unknown>;
+  try {
+    out = structuredClone(data);
+  } catch {
+    // Too deep to copy (RangeError) or not copyable (DataCloneError): refuse the item, never throw.
+    return { ok: false, reason: "item cannot be copied" };
+  }
   for (const mapping of chain) for (const op of mapping.ops) applyOp(out, op);
   return { ok: true, data: out };
 };

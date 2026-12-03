@@ -121,6 +121,15 @@ describe("applyMappings", () => {
     expect(applyMappings({ a: 1 }, [])).toEqual({ ok: true, data: { a: 1 } });
   });
 
+  it("refuses an item it cannot copy instead of throwing", () => {
+    let deep: Record<string, unknown> = {};
+    for (let i = 0; i < 5000; i += 1) deep = { a: deep };
+    const chain = [m([{ op: "drop", path: "a" }])];
+    expect(() => applyMappings(deep, chain)).not.toThrow();
+    expect(applyMappings(deep, chain)).toEqual({ ok: false, reason: "item cannot be copied" });
+    expect(applyMappings({ a: 1, f: () => 1 }, chain)).toEqual({ ok: false, reason: "item cannot be copied" });
+  });
+
   it("treats a path through a missing or non-object parent as a no-op", () => {
     expect(run({ a: 1 }, [m([{ op: "drop", path: "a.b.c" }])])).toEqual({ a: 1 });
     expect(run({ a: [1, 2] }, [m([{ op: "drop", path: "a.length" }])])).toEqual({ a: [1, 2] });
