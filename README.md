@@ -201,7 +201,7 @@ offerableKinds(["listens@2"], ["listens@1", "ratings@1"], [v2to1]);
 ```ts
 import {
   CAPABILITIES, ManifestSchema, FeedPageSchema, CAPABILITY_DATA, capabilityJsonSchema,
-  encodeCursor, decodeCursor, CursorError, buildFeedPage, pageKind, pull, NeedsReapproval, runConformance,
+  encodeCursor, decodeCursor, CursorError, buildFeedPage, pageKind, pull, NeedsReapproval, NoMappingChain, runConformance,
 } from "music-connections";
 ```
 
@@ -212,6 +212,8 @@ import {
 - `pageKind(page, capability)`: the `kind@n` a page carries; `<capability>@1` when it has no label, `null` when the label is invalid.
 - Kinds, mappings and chains (`kindRef`, `parseKindRef`, `parseMapping`, `applyMappings`, `acceptAppMappings`, `findChain`, `offerableKinds`): see section 5.
 - `pull(options, deps)`: consumer loop with paging, one token refresh on `401`, re-snapshot on `410`, `Retry-After` handling, per-item validation and a page cap (`truncated` is set when the cap is hit). `NeedsReapproval` is thrown when the token family is dead.
+  - Converting: `want` is the kind version `apply` receives (default `<capability>@1`), `mappings` the mappings it may use (default none), and `dataSchema` the zod schema for `want`'s data (default `CAPABILITY_DATA[capability]`; required when `want` is not `<capability>@1`, otherwise `pull` throws `TypeError` before any request). For each page, `pull` reads the label with `pageKind`; an invalid label fails the page with `"invalid kind label"`. It then finds a chain from the label to `want`. With no chain it throws `NoMappingChain` (`from`, `to`, message `"no mapping to the wanted kind"`) before applying that page; earlier pages stay applied and checkpointed.
+  - Each upsert's data is mapped first, then checked against `dataSchema`, and `apply` receives the schema's output, so unknown fields are dropped. An item the mapping refuses or the schema rejects is skipped (`skipped`); the pull goes on. A delete passes through with `data: null`. `converted` counts the applied upserts that went through a non-empty chain.
 
 ### Protocol rules
 
